@@ -30,6 +30,20 @@ static void cs4208_hs_jack_update(struct hda_codec *codec, bool plugged,
 static void cs4208_hs_bind_keys(struct hda_codec *codec);
 static void cs_4208_rearm_capture_cvt(struct hda_codec *codec, hda_nid_t nid);
 
+/* The four speakers hang off the digital converter 0x0a as one TDM stream, and
+ * the amplifiers stay silent unless that converter is told to carry four
+ * channels.  The firmware sets the count while it plays the startup chime and
+ * the value survives a warm reboot, so the traces replayed here, recorded on a
+ * machine that had chimed, never write it: with the chime muted in NVRAM
+ * (StartupMute=1) a cold boot left the speakers dead.  Set it ourselves. */
+#define CS4208_SPK_CVT		0x0a
+#define CS4208_SPK_CHANNELS	4
+
+static void cs4208_spk_set_channels(struct hda_codec *codec)
+{
+	snd_hda_codec_write(codec, CS4208_SPK_CVT, 0, AC_VERB_SET_CVT_CHAN_COUNT, CS4208_SPK_CHANNELS - 1);
+}
+
 static int cs_4208_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
 					struct hda_codec *codec,
 					unsigned int stream_tag,
@@ -40,6 +54,7 @@ static int cs_4208_playback_pcm_prepare(struct hda_pcm_stream *hinfo,
 	codec_dbg(codec, "cs_4208_playback_pcm_prepare start");
 	cs4208_cur_stream_tag = stream_tag;	/* cache for live jack re-pointing */
 	cs4208_cur_format = format;
+	cs4208_spk_set_channels(codec);
 	snd_hda_codec_setup_stream(codec, hinfo->nid, stream_tag, 0, format);
 
 	if (spec->gen.pcm_playback_hook)
@@ -1057,6 +1072,8 @@ static int cs_4208_init_explicit(struct hda_codec *codec)
 	 * on every plug/unplug interrupt from the HP pin (0x10). */
 	cs4208_cur_hp = -1;
 	snd_hda_jack_detect_enable_callback(codec, 0x10, cs_4208_hp_jack_callback);
+
+	cs4208_spk_set_channels(codec);
 
 	cs4208_hs_init(codec);
 
