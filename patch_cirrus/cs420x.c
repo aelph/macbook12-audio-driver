@@ -486,6 +486,7 @@ static void cs420x_fixup_gpio_23(struct hda_codec *codec,
 	}
 }
 
+#define cs_free snd_hda_gen_remove /* matches patch_cirrus.c for cs_4208_free_explicit */
 #include "patch_cirrus_a1534_setup.h"
 
 static const struct hda_fixup cs420x_fixups[] = {
@@ -754,6 +755,7 @@ static int cs4208_probe(struct hda_codec *codec)
 	codec->single_adc_amp = 1;
 
 	//mb9-specific
+	cs_4208_save_boot_state(codec);
 	err = setup_a1534(codec);
 	err = play_a1534(codec);
 	hda_codec_to_driver(codec)->ops = &cs_4208_codec_ops;

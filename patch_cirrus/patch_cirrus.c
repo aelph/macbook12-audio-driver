@@ -812,6 +812,7 @@ static int patch_cs4208(struct hda_codec *codec)
 	codec->single_adc_amp = 1;
 
 	//mb9-specific
+	cs_4208_save_boot_state(codec);
 	err = setup_a1534(codec);
 	err = play_a1534(codec);
 	codec->patch_ops = cs_4208_patch_ops_explicit;

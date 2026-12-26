@@ -6,6 +6,15 @@ kernel_release="${1:-$(uname -r)}"
 kernel_version="${kernel_release%%-*}"
 kernel_version="${kernel_version%%_*}"
 
+# Debian kernels carry an ABI suffix such as "+deb13" (6.12.115+deb13-amd64).
+# Keep the full distro version around for the source-package lookup below,
+# but normalize to the plain upstream version for the checks that follow.
+deb_full_version=""
+if [[ $kernel_version == *+* ]]; then
+  deb_full_version="$kernel_version"
+  kernel_version="${kernel_version%%+*}"
+fi
+
 if [[ ! $kernel_version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([.-]rc[0-9]+)?$ ]]; then
   echo "Unsupported kernel release: $kernel_release" >&2
   exit 2
@@ -78,29 +87,73 @@ elif [ $(grep '^ID=' /etc/os-release | grep -c "ubuntu") -eq 1 ]; then
   is_debian_like=1
 fi
 
-if [ $is_debian_like -ge 1 ]; then
+hwe_prepared=0
+# Inspect the target headers, not uname -r: DKMS may build another kernel.
+hwe_source=""
+if command -v dpkg-query >/dev/null; then
+  hwe_source="$(dpkg-query -W -f='${source:Package}' \
+    "linux-headers-$kernel_release" 2>/dev/null || true)"
+fi
+if [[ $hwe_source == linux-hwe-* ]]; then
+  for dependency in python3 curl patch; do
+    if ! command -v "$dependency" >/dev/null; then
+      echo "Ubuntu HWE source preparation requires $dependency." >&2
+      exit 1
+    fi
+  done
+  python3 "$script_dir/prepare.ubuntu-hwe.py" \
+    "$kernel_release" "$build_dir" "$cache_dir"
+  hwe_prepared=1
+elif [ $is_debian_like -ge 1 ]; then
   # NOTE for Ubuntu we need to use the distribution kernel sources as they seem
   # to be significantly modified from the mainline kernel sources generally with backports from later kernels
-  # NOTE this will likely NOT work for Ubuntu hwe kernels which are even more highly
-  # modified with extensive backports from later kernel versions
-  # (and in any case there is no linux-source-... package for hwe kernels)
+  # HWE source packages are handled above; retain the existing linux-source
+  # package path for ordinary Debian/Ubuntu kernels.
 
-  if [ -e /usr/src/linux-source-$kernel_version.tar.bz2 ]; then
-    comp_type='bz2' # Ubuntu packages provide bz2 compression
-  elif [ -e /usr/src/linux-source-$kernel_version.tar.xz ]; then
-    comp_type='xz'  # Debian packages provde xz compression
-  else
-    echo "Linux kernel source not found in /usr/src: /usr/src/linux-source-$kernel_version.tar.bz2"
-    echo "assuming the linux kernel source package is not installed"
-    echo "please install the linux kernel source package:"
-    echo "sudo apt install linux-source-$kernel_version"
-    echo "if the above doesn't work because some distros don't use LTS Kernel, download the linux-source-$kernel_version .deb file"
-    echo "using Archive Manager, Open data.tar.zst, extract /usr/src/linux-source-$kernel_version.tar.bz2"
-    echo "NOTE - This does not work for HWE kernels"
+  # Ubuntu names its source package after the full upstream version
+  # (linux-source-6.8.0); Debian names it after the stable kernel ABI
+  # (linux-source-6.12) regardless of the point release.
+  source_candidates=(
+    "/usr/src/linux-source-${kernel_version}.tar.bz2"
+    "/usr/src/linux-source-${kernel_version}.tar.xz"
+  )
+  if [[ -n $deb_full_version && $deb_full_version != "$kernel_version" ]]; then
+    source_candidates+=(
+      "/usr/src/linux-source-${deb_full_version}.tar.bz2"
+      "/usr/src/linux-source-${deb_full_version}.tar.xz"
+    )
+  fi
+  if [[ $kernel_short_version != "$kernel_version" ]]; then
+    source_candidates+=(
+      "/usr/src/linux-source-${kernel_short_version}.tar.bz2"
+      "/usr/src/linux-source-${kernel_short_version}.tar.xz"
+    )
+  fi
+
+  archive=""
+  for candidate in "${source_candidates[@]}"; do
+    if [[ -f $candidate ]]; then
+      archive="$candidate"
+      # Derive the archive top-level directory from its file name
+      # (linux-source-6.12.tar.xz -> source-6.12, linux-6.8.0.tar.bz2 -> 6.8.0)
+      kernel_version="$(basename "$candidate" | sed -E 's/^linux-(.*)\.tar\.[^.]+$/\1/')"
+      break
+    fi
+  done
+
+  if [[ -z $archive ]]; then
+    echo "Linux kernel source not found in /usr/src:" >&2
+    for candidate in "${source_candidates[@]}"; do
+      echo "  $candidate" >&2
+    done
+    echo "assuming the linux kernel source package is not installed" >&2
+    echo "please install the linux kernel source package:" >&2
+    echo "sudo apt install linux-source-$kernel_short_version" >&2
+    echo "if the above doesn't work because some distros don't use LTS kernels, download the linux-source .deb file" >&2
+    echo "using Archive Manager, open data.tar.zst, extract /usr/src/linux-source-*.tar.bz2" >&2
+    echo "NOTE - This does not work for HWE kernels" >&2
     exit 1
   fi
-  archive="/usr/src/linux-source-${kernel_version}.tar.${comp_type}"
-  kernel_version="source-$kernel_version"
 else
   checksums="$cache_dir/sha256sums-v${major_version}.asc"
   [[ -f $checksums ]] || refresh_checksums
@@ -153,8 +206,10 @@ fi
 
 if (( major_version > 6 || (major_version == 6 && minor_version >= 17) )); then
   makefile_name="Makefile_cs420x"
-  tar --strip-components=2 -xf "$archive" --directory="$build_dir" \
-    "linux-${kernel_version}/sound/hda"
+  if (( ! hwe_prepared )); then
+    tar --strip-components=2 -xf "$archive" --directory="$build_dir" \
+      "linux-${kernel_version}/sound/hda"
+  fi
   mv "$hda_dir/codecs/cirrus/Makefile" "$hda_dir/codecs/cirrus/Makefile.orig"
   mv "$hda_dir/codecs/cirrus/cs420x.c" "$hda_dir/codecs/cirrus/cs420x.c.orig"
   cp "$patch_dir/cs420x.c" \
@@ -165,8 +220,10 @@ if (( major_version > 6 || (major_version == 6 && minor_version >= 17) )); then
   cp "$patch_dir/$makefile_name" "$hda_dir/codecs/cirrus/Makefile"
 else
   makefile_name="Makefile_cirrus"
-  tar --strip-components=3 -xf "$archive" --directory="$build_dir" \
-    "linux-${kernel_version}/sound/pci/hda"
+  if (( ! hwe_prepared )); then
+    tar --strip-components=3 -xf "$archive" --directory="$build_dir" \
+      "linux-${kernel_version}/sound/pci/hda"
+  fi
   mv "$hda_dir/Makefile" "$hda_dir/Makefile.orig"
   mv "$hda_dir/patch_cirrus.c" "$hda_dir/patch_cirrus.c.orig"
   cp "$patch_dir/patch_cirrus.c" \

@@ -21,7 +21,7 @@ remove_driver() {
 }
 
 install_driver() {
-  if dkms status -m "$module_name" -v "$module_version" 2>/dev/null | grep -q .; then
+  if [[ -n "$(dkms status -m "$module_name" -v "$module_version" 2>/dev/null || true)" ]]; then
     dkms remove -m "$module_name" -v "$module_version" --all
   fi
   # dkms may keep modules built for other kernels and reuse them on the next
@@ -34,6 +34,7 @@ install_driver() {
     "$script_dir/dkms.conf" \
     "$script_dir/Makefile_cirrus" \
     "$script_dir/Makefile_cs420x" \
+    "$script_dir/prepare.ubuntu-hwe.py" \
     "$source_dir"
   install -m 0755 "$script_dir/prepare.cirrus.driver.sh" "$source_dir"
   cp -a "$script_dir/patch_cirrus" "$source_dir"

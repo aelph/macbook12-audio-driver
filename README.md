@@ -19,7 +19,7 @@ Based on davidjo's [snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbo
 - Volume control — needs one extra config step, see [Speaker volume](#3-speaker-volume-required)
 - Internal microphone
 - Headset microphone in the combo jack (TRRS, e.g. Apple EarPods), with automatic
-  internal / headset microphone switching — see [Microphone levels](#4-microphone-levels-recommended)
+  internal / headset microphone switching — see [Microphone levels](#3-microphone-levels-recommended)
 - Headset remote buttons (play/pause, volume up/down) as media keys
 
 ## Supported hardware & kernels
@@ -37,8 +37,27 @@ Based on davidjo's [snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbo
 
 **Ubuntu / elementary / Debian**
 ```bash
-sudo apt install curl dkms gcc make git linux-headers-$(uname -r) linux-source-$(uname -r)
+sudo apt install curl dkms gcc make git linux-headers-$(uname -r)
 ```
+For ordinary Debian/Ubuntu kernels, also install the matching `linux-source`
+package as required by the preparation script.
+
+**Ubuntu HWE / Linux Mint with an Ubuntu HWE kernel**
+```bash
+sudo apt install python3 patch
+```
+HWE kernels do not need a `linux-source-$(uname -r)` binary package. The script
+identifies the exact Ubuntu source package/version from the **target kernel's
+installed headers**, downloads its source archive and distribution diff over
+HTTPS, verifies both against the SHA-256 checksums in the source `.dsc`, and
+applies the HDA subtree patches before compiling. Uncached builds need network
+access to `archive.ubuntu.com` and cache the source files for later rebuilds.
+This currently supports Ubuntu's format-1.0 source packages (`orig.tar.*` plus
+`diff.gz`); unsupported packaging or failed patches stop the build rather than
+falling back to potentially ABI-incompatible kernel.org headers. See
+[HWE source selection and test results](docs/ubuntu-hwe.md) for the root cause,
+verification scope and offline test command.
+
 **Fedora**
 ```bash
 sudo dnf install curl dkms gcc make git kernel-devel
@@ -86,59 +105,9 @@ sudo reboot
 ```
 </details>
 
-### 3. Speaker volume (required)
+### 3. Microphone levels (recommended)
 
-The internal speaker has **no usable hardware volume control** — the codec's only
-analog amplifier is wired to the headphone path. PipeWire therefore has to apply
-volume in software for this card. **Without this step the volume slider appears
-to do nothing on the speakers.**
-
-Check your WirePlumber version first:
-```bash
-wireplumber --version
-```
-
-**WirePlumber 0.5+** (most current distros) — create
-`/etc/wireplumber/wireplumber.conf.d/51-macbook-cs4208-softvol.conf`:
-```
-monitor.alsa.rules = [
-  {
-    matches = [ { device.name = "alsa_card.pci-0000_00_1f.3" } ]
-    actions = { update-props = { api.alsa.soft-mixer = true } }
-  }
-]
-```
-
-**WirePlumber 0.4** — create
-`/etc/wireplumber/main.lua.d/51-macbook-cs4208-softvol.lua`:
-```lua
-table.insert(alsa_monitor.rules, {
-  matches = {
-    { { "device.name", "equals", "alsa_card.pci-0000_00_1f.3" } },
-  },
-  apply_properties = {
-    ["api.alsa.soft-mixer"] = true,
-  },
-})
-```
-
-Copy-paste-ready versions of both live in [`contrib/wireplumber/`](contrib/wireplumber).
-
-Then pin the hardware amps to full, persist them, and restart WirePlumber:
-```bash
-amixer -c0 sset Master 100% unmute
-sudo alsactl store
-systemctl --user restart wireplumber
-```
-
-> [!NOTE]
-> On these MacBooks the audio controller is at PCI `00:1f.3`, which is what the
-> config matches. If yours differs, find the card name with
-> `wpctl status` or `pactl list cards short`.
-
-### 4. Microphone levels (recommended)
-
-With the software mixer from step 3 WirePlumber never touches the codec's
+With the software mixer the installer sets up for the speakers WirePlumber never touches the codec's
 hardware capture controls, so they keep whatever they boot with. Two things
 follow:
 
